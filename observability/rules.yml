@@ -1,0 +1,38 @@
+groups:
+    - name: shopping-agent
+      rules:
+          - alert: ShoppingAgentDown
+            expr: up{job="shopping-agent"} == 0
+            for: 1m
+            labels:
+                severity: critical
+            annotations:
+                summary: "Shopping Agent 已不可达"
+                description: "Prometheus 连续 1 分钟无法抓取 shopping-agent 指标"
+
+          - alert: ShoppingRagErrors
+            expr: sum(rate(shopping_rag_events_total{event="error"}[5m])) > 0
+            for: 5m
+            labels:
+                severity: warning
+            annotations:
+                summary: "RAG 检索持续报错"
+                description: "最近 5 分钟 productRagSearch 持续出现 error 事件"
+
+          - alert: ShoppingToolUnknownResult
+            expr: sum(rate(shopping_ledger_events_total{event="marked_unknown"}[5m])) > 0
+            for: 1m
+            labels:
+                severity: warning
+            annotations:
+                summary: "出现结果未知的工具调用"
+                description: "有写工具结果未知，需要检查 tool_write_ledger 和 MCP 调用日志"
+
+          - alert: ShoppingJvmMemoryHigh
+            expr: sum(jvm_memory_used_bytes{area="heap"}) / sum(jvm_memory_max_bytes{area="heap"}) > 0.85
+            for: 10m
+            labels:
+                severity: warning
+            annotations:
+                summary: "Shopping Agent JVM 堆内存使用率过高"
+                description: "堆内存使用率连续 10 分钟超过 85%"

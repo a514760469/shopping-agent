@@ -1,0 +1,372 @@
+package ai.lifo.spai.shopping.controller;
+
+import ai.lifo.spai.shopping.debug.TraceCollector;
+import ai.lifo.spai.shopping.history.ChatHistoryService;
+import ai.lifo.spai.shopping.history.ChatHistoryService.HistoryMessage;
+import ai.lifo.spai.shopping.history.ChatHistoryService.ThreadSummary;
+import ai.lifo.spai.shopping.memory.MemoryExtractionService;
+import com.alibaba.cloud.ai.graph.CompiledGraph;
+import com.alibaba.cloud.ai.graph.NodeOutput;
+import com.alibaba.cloud.ai.graph.RunnableConfig;
+import com.alibaba.cloud.ai.graph.action.InterruptionMetadata;
+import com.alibaba.cloud.ai.graph.action.InterruptionMetadata.ToolFeedback;
+import com.alibaba.cloud.ai.graph.action.InterruptionMetadata.ToolFeedback.FeedbackResult;
+import com.alibaba.cloud.ai.graph.agent.ReactAgent;
+import com.alibaba.cloud.ai.graph.agent.hook.Hook;
+import com.alibaba.cloud.ai.graph.agent.hook.hip.HumanInTheLoopHook;
+import com.alibaba.cloud.ai.graph.state.StateSnapshot;
+import com.alibaba.cloud.ai.graph.streaming.OutputType;
+import com.alibaba.cloud.ai.graph.streaming.StreamingOutput;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import io.micrometer.core.instrument.MeterRegistry;
+import jakarta.validation.constraints.NotEmpty;
+import lombok.NonNull;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.ToolResponseMessage;
+import org.springframework.ai.chat.messages.UserMessage;
+import org.springframework.ai.chat.metadata.Usage;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.http.codec.ServerSentEvent;
+import org.springframework.util.StringUtils;
+import org.springframework.validation.annotation.Validated;
+import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
+import reactor.core.publisher.Flux;
+
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+
+/**
+ * 聊天端点：类型化 SSE 帧 + HITL 中断恢复。
+ * <pre>
+ * POST /chat/stream  {threadId, message}   → delta / tool_call / tool_result / routing / interrupt / done
+ * POST /chat/resume  {threadId, feedbacks} → 从 MysqlSaver checkpoint 恢复子图，继续推流
+ * GET  /chat/threads                       → 历史会话列表（父线程，按最近活跃排序）
+ * GET  /chat/history?threadId=             → 会话消息记录（用户 + 助手最终回复）
+ * DELETE /chat/history?threadId=           → 删除父会话、子 Agent 会话及其 checkpoint
+ * </pre>
+ * 中断时子图 checkpoint 落在 {threadId}_subgraph_{agentName}，父图 checkpoint 的 nextNodeId
+ * 指向子图节点（ResumableSubGraphAction），resume 带 HUMAN_FEEDBACK metadata 即可自动接力。
+ * resume 时从父 checkpoint 定位子 Agent，再调用该 Agent 的 HITL Hook，根据子图 checkpoint 重建审批态，支持重启与多实例。
+ *
+ * @author zhanglifeng
+ * @since 2026-11-18
+ */
+@Slf4j
+@RestController
+@RequestMapping("/chat")
+@RequiredArgsConstructor
+public class ChatController {
+
+    private static final int TOOL_RESULT_MAX_LENGTH = 4000;
+
+    private final CompiledGraph shoppingGraph;
+
+    private final ObjectMapper objectMapper;
+
+    private final MemoryExtractionService memoryExtractionService;
+
+    private final MeterRegistry meterRegistry;
+
+    private final List<ReactAgent> domainAgents;
+
+    private final List<HumanInTheLoopHook> hitlHooks;
+
+    private final ChatHistoryService chatHistoryService;
+
+    private final TraceCollector traceCollector;
+
+    public record ChatRequest(@NotEmpty(message = "threadId 不能为空") String threadId,
+                              @NotEmpty(message = "message 不能为空") String message) {
+    }
+
+    public record ResumeRequest(@NotEmpty(message = "threadId 不能为空") String threadId,
+                                @NonNull List<Decision> feedbacks) {
+    }
+
+    public record Decision(String id, String result, String arguments, String reason) {
+    }
+
+    @GetMapping("/threads")
+    public List<ThreadSummary> threads() {
+        return chatHistoryService.listThreads();
+    }
+
+    @GetMapping("/history")
+    public List<HistoryMessage> history(@RequestParam String threadId) {
+        return chatHistoryService.history(threadId);
+    }
+
+    @DeleteMapping("/history")
+    public ResponseEntity<Void> deleteHistory(@RequestParam String threadId) {
+        return chatHistoryService.deleteHistory(threadId)
+                ? ResponseEntity.noContent().build()
+                : ResponseEntity.notFound().build();
+    }
+
+    @PostMapping(value = "/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public Flux<ServerSentEvent<String>> stream(@Validated @RequestBody ChatRequest request) {
+        Map<String, Object> inputs = Map.of(
+                "input", request.message(),
+                "messages", List.of(new UserMessage(request.message())));
+        RunnableConfig config = RunnableConfig.builder().threadId(request.threadId()).build();
+        // 流正常结束后异步抽取长期记忆；不应答路径、不阻塞用户
+        return toSse(shoppingGraph.stream(inputs, config), request.threadId())
+                .doOnComplete(() -> memoryExtractionService.extractAsync(request.threadId()));
+    }
+
+    /**
+     * 中断恢复：用户确认或拒绝操作，继续执行剩余的子图。
+     */
+    @PostMapping(value = "/resume", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public Flux<ServerSentEvent<String>> resume(@RequestBody ResumeRequest request) {
+        InterruptionMetadata pending = restoreInterruption(request.threadId());
+        if (pending == null) {
+            return Flux.error(new ResponseStatusException(HttpStatus.CONFLICT, "该会话没有待确认的操作"));
+        }
+
+        List<ToolFeedback> feedbacks = pending.toolFeedbacks().stream()
+                .map(tf -> applyDecision(tf, request.feedbacks()))
+                .toList();
+        // builder(pending) 不拷贝 toolFeedbacks（源码里被注释掉了），必须显式回填
+        InterruptionMetadata feedback = InterruptionMetadata.builder(pending)
+                .toolFeedbacks(feedbacks)
+                .build();
+
+        RunnableConfig config = RunnableConfig.builder()
+                .threadId(request.threadId())
+                .addHumanFeedback(feedback)
+                .build();
+        return toSse(shoppingGraph.stream(Map.of(), config), request.threadId());
+    }
+
+    private InterruptionMetadata restoreInterruption(String threadId) {
+        RunnableConfig parentConfig = RunnableConfig.builder().threadId(threadId).build();
+        String agentName = shoppingGraph.stateOf(parentConfig).map(StateSnapshot::next).orElse(null);
+        ReactAgent agent = domainAgents.stream()
+                .filter(candidate -> Objects.equals(agentName, candidate.name()))
+                .findFirst()
+                .orElse(null);
+        if (agent == null) {
+            return null;
+        }
+
+        RunnableConfig childConfig = RunnableConfig.builder()
+                .threadId(threadId + "_subgraph_" + agentName)
+                .build();
+        return agent.getAndCompileGraph()
+                .stateOf(childConfig)
+                .flatMap(child ->
+                        hitlHooks.stream()
+                                .filter(hook -> agentName.equals(hook.getAgentName()))
+                                .map(hook -> hook.interrupt(Hook.getFullHookName(hook), child.state(), childConfig).orElse(null))
+                                .filter(Objects::nonNull)
+                                .findFirst()
+                )
+                .orElse(null);
+    }
+
+    private ToolFeedback applyDecision(ToolFeedback tf, List<Decision> decisions) {
+        Decision decision = decisions == null ? null : decisions.stream()
+                .filter(d -> tf.getId().equals(d.id()))
+                .findFirst()
+                .orElse(null);
+        ToolFeedback.Builder builder = ToolFeedback.builder(tf);
+        if (decision == null || !StringUtils.hasText(decision.result())) {
+            // 不给 result，validateFeedback 会再次中断，等待人工输入
+            return builder.build();
+        }
+        FeedbackResult result;
+        try {
+            result = FeedbackResult.valueOf(decision.result().toUpperCase());
+        }
+        catch (IllegalArgumentException e) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "非法 result: " + decision.result());
+        }
+        builder.result(result);
+        meterRegistry.counter("shopping.hitl.events", "event", "decision",
+                "tool", tf.getName(), "result", result.name()).increment();
+        if (result == FeedbackResult.EDITED && StringUtils.hasText(decision.arguments())) {
+            builder.arguments(decision.arguments());
+        }
+        if (result == FeedbackResult.REJECTED) {
+            builder.description(StringUtils.hasText(decision.reason()) ? decision.reason() : "用户拒绝了该操作");
+        }
+        return builder.build();
+    }
+
+    private Flux<ServerSentEvent<String>> toSse(Flux<NodeOutput> graphStream, String threadId) {
+        traceCollector.record(threadId, "REQUEST", "start", null, null, Map.of());
+        return graphStream
+                .doOnNext(output -> recordTokenUsage(threadId, output))
+                .concatMap(output -> Flux.fromIterable(toFrames(output, threadId)))
+                .doOnNext(frame -> recordFrame(threadId, frame))
+                .map(this::sse)
+                .concatWith(Flux.just(sse(Map.of("type", "done"))))
+                .doOnComplete(() -> traceCollector.record(threadId, "REQUEST", "end", null, null, Map.of()))
+                .onErrorResume(e -> {
+                    log.error("chat stream error, thread={}", threadId, e);
+                    traceCollector.record(threadId, "ERROR", String.valueOf(e.getMessage()), null, null, Map.of());
+                    return Flux.just(sse(Map.of("type", "error", "message", String.valueOf(e.getMessage()))));
+                });
+    }
+
+    private void recordTokenUsage(String threadId, NodeOutput output) {
+        Usage usage = output.tokenUsage();
+        if (usage == null || usage.getTotalTokens() == 0) {
+            return;
+        }
+        String agent = output.agent() != null ? output.agent() : output.node();
+        int input = usage.getPromptTokens();
+        int completion = usage.getCompletionTokens();
+
+        meterRegistry.counter("shopping.tokens", "agent", agent, "direction", "input").increment(input);
+        meterRegistry.counter("shopping.tokens", "agent", agent, "direction", "output").increment(completion);
+        meterRegistry.counter("shopping.model.calls", "agent", agent).increment();
+
+        traceCollector.record(threadId, "MODEL_CALL", "tokens:" + agent, agent, output.node(),
+                Map.of("inputTokens", input, "outputTokens", completion, "totalTokens", usage.getTotalTokens()));
+    }
+
+    /**
+     * 把 SSE 帧转写为链路事件。delta 帧（流式文本片段）数量大且价值低，跳过不记；
+     * 其余帧按类型提取可读名称，方便调试台瀑布流展示。
+     */
+    @SuppressWarnings("unchecked")
+    private void recordFrame(String threadId, Map<String, Object> frame) {
+        String type = String.valueOf(frame.get("type"));
+        if ("delta".equals(type)) {
+            return;
+        }
+        String node = frame.get("node") == null ? null : String.valueOf(frame.get("node"));
+        String agent = frame.get("agent") == null ? null : String.valueOf(frame.get("agent"));
+
+        Map<String, Object> data = new LinkedHashMap<>(frame);
+        data.remove("type");
+        data.remove("node");
+        data.remove("agent");
+
+        String name = type;
+        String eventType = type.toUpperCase();
+        switch (type) {
+            case "routing" -> {
+                name = "route:" + data.get("route");
+                eventType = "ROUTER";
+            }
+            case "tool_call" -> {
+                List<Map<String, Object>> calls = (List<Map<String, Object>>) data.get("toolCalls");
+                if (calls != null && !calls.isEmpty()) {
+                    name = "call:" + calls.get(0).get("name");
+                }
+                eventType = "TOOL_CALL";
+            }
+            case "tool_result" -> {
+                List<Map<String, Object>> resps = (List<Map<String, Object>>) data.get("responses");
+                if (resps != null && !resps.isEmpty()) {
+                    name = "result:" + resps.get(0).get("name");
+                }
+                eventType = "TOOL_RESULT";
+            }
+            case "interrupt" -> {
+                name = "hitl:interrupt";
+                eventType = "HITL";
+            }
+            case "error" -> eventType = "ERROR";
+            default -> { }
+        }
+        traceCollector.record(threadId, eventType, name, agent, node, data);
+    }
+
+    private List<Map<String, Object>> toFrames(NodeOutput output, String threadId) {
+        if (output instanceof InterruptionMetadata interruption) {
+            interruption.toolFeedbacks().forEach(tf -> meterRegistry
+                    .counter("shopping.hitl.events", "event", "interrupted", "tool", tf.getName()).increment());
+
+            List<Map<String, Object>> feedbacks = interruption.toolFeedbacks()
+                    .stream()
+                    .map(tf -> Map.<String, Object>of(
+                            "id", tf.getId(),
+                            "name", tf.getName(),
+                            "arguments", tf.getArguments() == null ? "" : tf.getArguments(),
+                            "description", tf.getDescription() == null ? "" : tf.getDescription()))
+                    .toList();
+            return List.of(frame("interrupt", output, Map.of("feedbacks", feedbacks)));
+        }
+
+        if ("intent_router".equals(output.node())) {
+            String route = output.state() != null
+                    ? output.state().<String>value("route").orElse("GUIDE")
+                    : "GUIDE";
+            return List.of(frame("routing", output, Map.of("route", route)));
+        }
+
+        if (output instanceof StreamingOutput<?> streaming) {
+            OutputType outputType = streaming.getOutputType();
+            if (outputType == OutputType.AGENT_MODEL_STREAMING) {
+                String chunk = streaming.message().getText();
+                if (!StringUtils.hasText(chunk) && streaming.message() instanceof AssistantMessage assistant) {
+                    chunk = assistant.getText();
+                }
+                if (StringUtils.hasText(chunk)) {
+                    return List.of(frame("delta", output, Map.of("text", chunk)));
+                }
+                return List.of();
+            }
+            if (outputType == OutputType.AGENT_MODEL_FINISHED
+                    && streaming.message() instanceof AssistantMessage assistant
+                    && assistant.hasToolCalls()) {
+                List<Map<String, Object>> toolCalls = assistant.getToolCalls().stream()
+                        .map(tc -> Map.<String, Object>of(
+                                "id", tc.id(), "name", tc.name(), "arguments", tc.arguments()))
+                        .toList();
+                return List.of(frame("tool_call", output, Map.of("toolCalls", toolCalls)));
+            }
+            if (outputType == OutputType.AGENT_TOOL_FINISHED
+                    && streaming.message() instanceof ToolResponseMessage toolResponse) {
+                List<Map<String, Object>> responses = toolResponse.getResponses().stream()
+                        .map(r -> Map.<String, Object>of(
+                                "id", r.id(), "name", r.name(), "data", truncate(r.responseData())))
+                        .toList();
+                return List.of(frame("tool_result", output, Map.of("responses", responses)));
+            }
+            return List.of();
+        }
+
+        return List.of();
+    }
+
+    private Map<String, Object> frame(String type, NodeOutput output, Map<String, Object> extra) {
+        Map<String, Object> frame = new LinkedHashMap<>();
+        frame.put("type", type);
+        frame.put("node", output.node());
+        frame.put("agent", output.agent());
+        frame.putAll(extra);
+        return frame;
+    }
+
+    private ServerSentEvent<String> sse(Map<String, Object> frame) {
+        try {
+            return ServerSentEvent.<String>builder().data(objectMapper.writeValueAsString(frame)).build();
+        }
+        catch (Exception e) {
+            return ServerSentEvent.<String>builder()
+                    .data("{\"type\":\"error\",\"message\":\"frame serialization failed\"}")
+                    .build();
+        }
+    }
+
+    private static String truncate(String text) {
+        if (text == null) {
+            return "";
+        }
+        return text.length() <= TOOL_RESULT_MAX_LENGTH
+                ? text
+                : text.substring(0, TOOL_RESULT_MAX_LENGTH) + "...(truncated)";
+    }
+}

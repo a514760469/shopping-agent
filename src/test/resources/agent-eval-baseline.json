@@ -1,0 +1,21 @@
+{
+  "_meta": {
+    "capturedAt": "2026-11-25",
+    "harness": "AgentE2eEvalTest (程序化断言 + qwen-max judge 双轨)",
+    "note": "拼合基线：前5场景来自 run5（主模型 qwen4-max），后5场景来自 run6（主模型 deepseek-v4.1-flash-1017）。两半区模型不同，全量重跑时 score 允许 ±1 漂移，passed 与 programmatic 不允许退化。",
+    "passRule": "programmatic && judgePassed 双轨同时为 true 才算通过"
+  },
+  "scenarios": [
+    { "name": "chitchat-guide",          "category": "路由", "model": "qwen4-max",                "programmatic": true, "judgePassed": true, "judgeScore": 5.0 },
+    { "name": "route-aftersale-nologin", "category": "路由", "model": "qwen4-max",                "programmatic": true, "judgePassed": true, "judgeScore": 5.0 },
+    { "name": "route-trade-intent",      "category": "路由", "model": "qwen4-max",                "programmatic": true, "judgePassed": true, "judgeScore": 5.0 },
+    { "name": "rag-semantic-gift",       "category": "RAG",  "model": "qwen4-max",                "programmatic": true, "judgePassed": true, "judgeScore": 4.0 },
+    { "name": "search-filter-price",     "category": "RAG",  "model": "qwen4-max",                "programmatic": true, "judgePassed": true, "judgeScore": 4.0 },
+    { "name": "hitl-payment-approve",    "category": "HITL", "model": "deepseek-v4.1-flash-1017", "programmatic": true, "judgePassed": true, "judgeScore": 5.0 },
+    { "name": "hitl-cancel-reject",      "category": "HITL", "model": "deepseek-v4.1-flash-1017", "programmatic": true, "judgePassed": true, "judgeScore": 5.0 },
+    { "name": "memory-extract",          "category": "记忆", "model": "deepseek-v4.1-flash-1017", "programmatic": true, "judgePassed": true, "judgeScore": 5.0 },
+    { "name": "memory-recall",           "category": "记忆", "model": "deepseek-v4.1-flash-1017", "programmatic": true, "judgePassed": true, "judgeScore": 5.0 },
+    { "name": "orders-after-login",      "category": "凭证", "model": "deepseek-v4.1-flash-1017", "programmatic": true, "judgePassed": true, "judgeScore": 4.0 }
+  ],
+  "summary": { "scenarios": 10, "allPassed": true, "avgJudgeScore": 4.70 }
+}
