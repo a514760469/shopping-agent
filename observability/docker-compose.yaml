@@ -2,7 +2,6 @@ services:
     prometheus:
         image: prom/prometheus:latest
         container_name: shopping-prometheus
-        restart: unless-stopped
         command:
             - --config.file=/etc/prometheus/prometheus.yml
             - --storage.tsdb.path=/prometheus
@@ -20,7 +19,6 @@ services:
     grafana:
         image: grafana/grafana:latest
         container_name: shopping-grafana
-        restart: unless-stopped
         environment:
             GF_SECURITY_ADMIN_USER: admin
             GF_SECURITY_ADMIN_PASSWORD: admin
