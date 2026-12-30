@@ -1,5 +1,6 @@
 package ai.lifo.spai.shopping.controller;
 
+import ai.lifo.spai.shopping.debug.TraceCollector;
 import ai.lifo.spai.shopping.history.ChatHistoryService;
 import ai.lifo.spai.shopping.memory.MemoryExtractionService;
 import com.alibaba.cloud.ai.graph.CompiledGraph;
@@ -68,9 +69,10 @@ class ChatControllerTest {
         when(parentGraph.stream(anyMap(), any(RunnableConfig.class))).thenReturn(Flux.empty());
         childConfigCaptor = ArgumentCaptor.forClass(RunnableConfig.class);
 
-//        controller = new ChatController(parentGraph, new ObjectMapper(),
-//                mock(MemoryExtractionService.class), new SimpleMeterRegistry(),
-//                List.of(agent), List.of(hook), mock(ChatHistoryService.class));
+        controller = new ChatController(parentGraph, new ObjectMapper(),
+                mock(MemoryExtractionService.class), new SimpleMeterRegistry(),
+                List.of(agent), List.of(hook), mock(ChatHistoryService.class),
+                mock(TraceCollector.class));
     }
 
     @Test

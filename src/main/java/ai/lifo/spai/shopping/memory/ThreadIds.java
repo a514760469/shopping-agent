@@ -1,8 +1,11 @@
 package ai.lifo.spai.shopping.memory;
 
 /**
+ * 工具类，获取 threadId
  * 子 Agent 的工具/hook 拿到的 threadId 是 {parent}_subgraph_{agent}，
  * 凭证与记忆都挂在父 threadId 下，取身份前必须先还原。
+ *
+ * @author zhanglifeng
  */
 final class ThreadIds {
 

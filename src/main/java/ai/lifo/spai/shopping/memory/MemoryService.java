@@ -55,6 +55,10 @@ public class MemoryService {
     }
 
     public record MemoryHit(String memoryType, String content, Double score) {
+
+        public static MemoryHit of(String memoryType, String content, Double score) {
+            return new MemoryHit(memoryType, content, score);
+        }
     }
 
     /**
@@ -93,15 +97,17 @@ public class MemoryService {
                 .topK(topK)
                 .filterExpression(new FilterExpressionBuilder().eq("userKey", userKey).build())
                 .build();
+
         List<Document> docs = memoryVectorStore.similaritySearch(request);
         if (docs.isEmpty()) {
             return List.of();
         }
+
         List<MemoryHit> hits = new ArrayList<>(docs.size());
         for (Document doc : docs) {
             Object type = doc.getMetadata().get("memoryType");
-            hits.add(new MemoryHit(type == null ? "FACT" : type.toString(),
-                    doc.getText() == null ? "" : doc.getText(), doc.getScore()));
+            MemoryHit memoryHit = MemoryHit.of(type == null ? "FACT" : type.toString(), doc.getText() == null ? "" : doc.getText(), doc.getScore());
+            hits.add(memoryHit);
         }
         return hits;
     }

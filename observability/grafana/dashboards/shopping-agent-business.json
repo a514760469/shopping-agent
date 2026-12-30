@@ -1,0 +1,950 @@
+{
+    "annotations": {
+        "list": [
+            {
+                "builtIn": 1,
+                "datasource": {
+                    "type": "grafana",
+                    "uid": "-- Grafana --"
+                },
+                "enable": true,
+                "hide": true,
+                "iconColor": "rgba(0, 211, 255, 1)",
+                "name": "Annotations & Alerts",
+                "type": "dashboard"
+            }
+        ]
+    },
+    "links": [
+        {
+            "icon": "dashboard",
+            "keepTime": true,
+            "targetBlank": false,
+            "title": "Shopping Agent · 运行时与模型",
+            "type": "link",
+            "url": "/d/shopping-agent-runtime"
+        }
+    ],
+    "editable": true,
+    "graphTooltip": 1,
+    "panels": [
+        {
+            "id": 1,
+            "type": "stat",
+            "title": "Agent 状态",
+            "datasource": {
+                "type": "prometheus",
+                "uid": "bg5knbvyu2lmob"
+            },
+            "gridPos": {
+                "h": 4,
+                "w": 4,
+                "x": 0,
+                "y": 0
+            },
+            "options": {
+                "colorMode": "background",
+                "graphMode": "none",
+                "justifyMode": "auto",
+                "orientation": "auto",
+                "reduceOptions": {
+                    "calcs": [
+                        "lastNotNull"
+                    ],
+                    "fields": "",
+                    "values": false
+                },
+                "textMode": "value"
+            },
+            "fieldConfig": {
+                "defaults": {
+                    "mappings": [
+                        {
+                            "options": {
+                                "0": {
+                                    "color": "red",
+                                    "index": 1,
+                                    "text": "DOWN"
+                                },
+                                "1": {
+                                    "color": "green",
+                                    "index": 0,
+                                    "text": "UP"
+                                }
+                            },
+                            "type": "value"
+                        }
+                    ],
+                    "thresholds": {
+                        "mode": "absolute",
+                        "steps": [
+                            {
+                                "color": "red",
+                                "value": null
+                            },
+                            {
+                                "color": "green",
+                                "value": 1
+                            }
+                        ]
+                    }
+                },
+                "overrides": []
+            },
+            "targets": [
+                {
+                    "datasource": {
+                        "type": "prometheus",
+                        "uid": "bg5knbvyu2lmob"
+                    },
+                    "expr": "up{job=\"shopping-agent\"}",
+                    "instant": true,
+                    "range": false,
+                    "refId": "A"
+                }
+            ]
+        },
+        {
+            "id": 2,
+            "type": "stat",
+            "title": "路由次数（累计）",
+            "datasource": {
+                "type": "prometheus",
+                "uid": "bg5knbvyu2lmob"
+            },
+            "gridPos": {
+                "h": 4,
+                "w": 4,
+                "x": 4,
+                "y": 0
+            },
+            "options": {
+                "colorMode": "value",
+                "graphMode": "none",
+                "justifyMode": "auto",
+                "orientation": "auto",
+                "reduceOptions": {
+                    "calcs": [
+                        "lastNotNull"
+                    ],
+                    "fields": "",
+                    "values": false
+                },
+                "textMode": "value"
+            },
+            "fieldConfig": {
+                "defaults": {
+                    "unit": "short"
+                },
+                "overrides": []
+            },
+            "targets": [
+                {
+                    "datasource": {
+                        "type": "prometheus",
+                        "uid": "bg5knbvyu2lmob"
+                    },
+                    "expr": "sum(shopping_route_decisions_total)",
+                    "instant": true,
+                    "range": false,
+                    "refId": "A"
+                }
+            ]
+        },
+        {
+            "id": 3,
+            "type": "stat",
+            "title": "模型调用（累计）",
+            "datasource": {
+                "type": "prometheus",
+                "uid": "bg5knbvyu2lmob"
+            },
+            "gridPos": {
+                "h": 4,
+                "w": 4,
+                "x": 8,
+                "y": 0
+            },
+            "options": {
+                "colorMode": "value",
+                "graphMode": "none",
+                "justifyMode": "auto",
+                "orientation": "auto",
+                "reduceOptions": {
+                    "calcs": [
+                        "lastNotNull"
+                    ],
+                    "fields": "",
+                    "values": false
+                },
+                "textMode": "value"
+            },
+            "fieldConfig": {
+                "defaults": {
+                    "unit": "short"
+                },
+                "overrides": []
+            },
+            "targets": [
+                {
+                    "datasource": {
+                        "type": "prometheus",
+                        "uid": "bg5knbvyu2lmob"
+                    },
+                    "expr": "sum(shopping_model_calls_total)",
+                    "instant": true,
+                    "range": false,
+                    "refId": "A"
+                }
+            ]
+        },
+        {
+            "id": 4,
+            "type": "stat",
+            "title": "输入 Token（累计）",
+            "datasource": {
+                "type": "prometheus",
+                "uid": "bg5knbvyu2lmob"
+            },
+            "gridPos": {
+                "h": 4,
+                "w": 6,
+                "x": 12,
+                "y": 0
+            },
+            "options": {
+                "colorMode": "value",
+                "graphMode": "none",
+                "justifyMode": "auto",
+                "orientation": "auto",
+                "reduceOptions": {
+                    "calcs": [
+                        "lastNotNull"
+                    ],
+                    "fields": "",
+                    "values": false
+                },
+                "textMode": "value"
+            },
+            "fieldConfig": {
+                "defaults": {
+                    "unit": "short"
+                },
+                "overrides": []
+            },
+            "targets": [
+                {
+                    "datasource": {
+                        "type": "prometheus",
+                        "uid": "bg5knbvyu2lmob"
+                    },
+                    "expr": "sum(shopping_tokens_total{direction=\"input\"})",
+                    "instant": true,
+                    "range": false,
+                    "refId": "A"
+                }
+            ]
+        },
+        {
+            "id": 5,
+            "type": "stat",
+            "title": "输出 Token（累计）",
+            "datasource": {
+                "type": "prometheus",
+                "uid": "bg5knbvyu2lmob"
+            },
+            "gridPos": {
+                "h": 4,
+                "w": 6,
+                "x": 18,
+                "y": 0
+            },
+            "options": {
+                "colorMode": "value",
+                "graphMode": "none",
+                "justifyMode": "auto",
+                "orientation": "auto",
+                "reduceOptions": {
+                    "calcs": [
+                        "lastNotNull"
+                    ],
+                    "fields": "",
+                    "values": false
+                },
+                "textMode": "value"
+            },
+            "fieldConfig": {
+                "defaults": {
+                    "unit": "short"
+                },
+                "overrides": []
+            },
+            "targets": [
+                {
+                    "datasource": {
+                        "type": "prometheus",
+                        "uid": "bg5knbvyu2lmob"
+                    },
+                    "expr": "sum(shopping_tokens_total{direction=\"output\"})",
+                    "instant": true,
+                    "range": false,
+                    "refId": "A"
+                }
+            ]
+        },
+        {
+            "id": 6,
+            "type": "piechart",
+            "title": "路由分布",
+            "datasource": {
+                "type": "prometheus",
+                "uid": "bg5knbvyu2lmob"
+            },
+            "gridPos": {
+                "h": 8,
+                "w": 8,
+                "x": 0,
+                "y": 4
+            },
+            "options": {
+                "legend": {
+                    "displayMode": "list",
+                    "placement": "bottom",
+                    "showLegend": true
+                },
+                "pieType": "donut",
+                "reduceOptions": {
+                    "calcs": [
+                        "lastNotNull"
+                    ],
+                    "fields": "",
+                    "values": true
+                },
+                "tooltip": {
+                    "mode": "single",
+                    "sort": "none"
+                }
+            },
+            "fieldConfig": {
+                "defaults": {
+                    "unit": "short"
+                },
+                "overrides": []
+            },
+            "targets": [
+                {
+                    "datasource": {
+                        "type": "prometheus",
+                        "uid": "bg5knbvyu2lmob"
+                    },
+                    "expr": "sum by (route) (shopping_route_decisions_total)",
+                    "instant": true,
+                    "legendFormat": "{{route}}",
+                    "range": false,
+                    "refId": "A"
+                }
+            ]
+        },
+        {
+            "id": 7,
+            "type": "timeseries",
+            "title": "各 Agent 模型调用次数",
+            "datasource": {
+                "type": "prometheus",
+                "uid": "bg5knbvyu2lmob"
+            },
+            "gridPos": {
+                "h": 8,
+                "w": 8,
+                "x": 8,
+                "y": 4
+            },
+            "options": {
+                "legend": {
+                    "calcs": [],
+                    "displayMode": "list",
+                    "placement": "bottom",
+                    "showLegend": true
+                },
+                "tooltip": {
+                    "mode": "multi",
+                    "sort": "desc"
+                }
+            },
+            "fieldConfig": {
+                "defaults": {
+                    "custom": {
+                        "fillOpacity": 10,
+                        "lineWidth": 1,
+                        "showPoints": "never"
+                    },
+                    "unit": "short"
+                },
+                "overrides": []
+            },
+            "targets": [
+                {
+                    "datasource": {
+                        "type": "prometheus",
+                        "uid": "bg5knbvyu2lmob"
+                    },
+                    "expr": "sum by (agent) (shopping_model_calls_total)",
+                    "instant": false,
+                    "legendFormat": "{{agent}}",
+                    "range": true,
+                    "refId": "A"
+                }
+            ]
+        },
+        {
+            "id": 8,
+            "type": "timeseries",
+            "title": "Token 速率（tokens/min，5m 窗口）",
+            "datasource": {
+                "type": "prometheus",
+                "uid": "bg5knbvyu2lmob"
+            },
+            "gridPos": {
+                "h": 8,
+                "w": 8,
+                "x": 16,
+                "y": 4
+            },
+            "options": {
+                "legend": {
+                    "calcs": [],
+                    "displayMode": "list",
+                    "placement": "bottom",
+                    "showLegend": true
+                },
+                "tooltip": {
+                    "mode": "multi",
+                    "sort": "desc"
+                }
+            },
+            "fieldConfig": {
+                "defaults": {
+                    "custom": {
+                        "fillOpacity": 10,
+                        "lineWidth": 1,
+                        "showPoints": "never"
+                    },
+                    "unit": "short"
+                },
+                "overrides": []
+            },
+            "targets": [
+                {
+                    "datasource": {
+                        "type": "prometheus",
+                        "uid": "bg5knbvyu2lmob"
+                    },
+                    "expr": "sum by (agent, direction) (rate(shopping_tokens_total[5m])) * 60",
+                    "instant": false,
+                    "legendFormat": "{{agent}} · {{direction}}",
+                    "range": true,
+                    "refId": "A"
+                }
+            ]
+        },
+        {
+            "id": 9,
+            "type": "timeseries",
+            "title": "工具调用 P95 耗时（按工具，累计）",
+            "description": "基于进程累计直方图计算。低流量下 5m rate 无增量时 histogram_quantile 返回 NaN，故不按窗口速率计算。",
+            "datasource": {
+                "type": "prometheus",
+                "uid": "bg5knbvyu2lmob"
+            },
+            "gridPos": {
+                "h": 8,
+                "w": 12,
+                "x": 0,
+                "y": 12
+            },
+            "options": {
+                "legend": {
+                    "calcs": [],
+                    "displayMode": "list",
+                    "placement": "bottom",
+                    "showLegend": true
+                },
+                "tooltip": {
+                    "mode": "multi",
+                    "sort": "desc"
+                }
+            },
+            "fieldConfig": {
+                "defaults": {
+                    "custom": {
+                        "fillOpacity": 10,
+                        "lineWidth": 1,
+                        "showPoints": "never"
+                    },
+                    "unit": "s"
+                },
+                "overrides": []
+            },
+            "targets": [
+                {
+                    "datasource": {
+                        "type": "prometheus",
+                        "uid": "bg5knbvyu2lmob"
+                    },
+                    "expr": "histogram_quantile(0.95, sum by (le, tool) (shopping_tool_duration_seconds_bucket))",
+                    "instant": false,
+                    "legendFormat": "{{tool}}",
+                    "range": true,
+                    "refId": "A"
+                }
+            ]
+        },
+        {
+            "id": 10,
+            "type": "timeseries",
+            "title": "工具调用次数（按工具 / 结果，累计）",
+            "description": "基于累计计数。低流量下 5m rate 无增量（单次调用后归零），故累计展示。",
+            "datasource": {
+                "type": "prometheus",
+                "uid": "bg5knbvyu2lmob"
+            },
+            "gridPos": {
+                "h": 8,
+                "w": 12,
+                "x": 12,
+                "y": 12
+            },
+            "options": {
+                "legend": {
+                    "calcs": [],
+                    "displayMode": "list",
+                    "placement": "bottom",
+                    "showLegend": true
+                },
+                "tooltip": {
+                    "mode": "multi",
+                    "sort": "desc"
+                }
+            },
+            "fieldConfig": {
+                "defaults": {
+                    "custom": {
+                        "fillOpacity": 10,
+                        "lineWidth": 1,
+                        "showPoints": "never"
+                    },
+                    "unit": "short"
+                },
+                "overrides": []
+            },
+            "targets": [
+                {
+                    "datasource": {
+                        "type": "prometheus",
+                        "uid": "bg5knbvyu2lmob"
+                    },
+                    "expr": "sum by (tool, outcome) (shopping_tool_duration_seconds_count)",
+                    "instant": false,
+                    "legendFormat": "{{tool}} · {{outcome}}",
+                    "range": true,
+                    "refId": "A"
+                }
+            ]
+        },
+        {
+            "id": 11,
+            "type": "timeseries",
+            "title": "RAG 事件（累计）",
+            "datasource": {
+                "type": "prometheus",
+                "uid": "bg5knbvyu2lmob"
+            },
+            "gridPos": {
+                "h": 8,
+                "w": 6,
+                "x": 0,
+                "y": 20
+            },
+            "options": {
+                "legend": {
+                    "calcs": [],
+                    "displayMode": "list",
+                    "placement": "bottom",
+                    "showLegend": true
+                },
+                "tooltip": {
+                    "mode": "multi",
+                    "sort": "desc"
+                }
+            },
+            "fieldConfig": {
+                "defaults": {
+                    "custom": {
+                        "fillOpacity": 10,
+                        "lineWidth": 1,
+                        "showPoints": "never"
+                    },
+                    "unit": "short"
+                },
+                "overrides": []
+            },
+            "targets": [
+                {
+                    "datasource": {
+                        "type": "prometheus",
+                        "uid": "bg5knbvyu2lmob"
+                    },
+                    "expr": "sum by (event) (shopping_rag_events_total)",
+                    "instant": false,
+                    "legendFormat": "{{event}}",
+                    "range": true,
+                    "refId": "A"
+                }
+            ]
+        },
+        {
+            "id": 12,
+            "type": "timeseries",
+            "title": "HITL 审批事件（累计）",
+            "datasource": {
+                "type": "prometheus",
+                "uid": "bg5knbvyu2lmob"
+            },
+            "gridPos": {
+                "h": 8,
+                "w": 6,
+                "x": 6,
+                "y": 20
+            },
+            "options": {
+                "legend": {
+                    "calcs": [],
+                    "displayMode": "list",
+                    "placement": "bottom",
+                    "showLegend": true
+                },
+                "tooltip": {
+                    "mode": "multi",
+                    "sort": "desc"
+                }
+            },
+            "fieldConfig": {
+                "defaults": {
+                    "custom": {
+                        "fillOpacity": 10,
+                        "lineWidth": 1,
+                        "showPoints": "never"
+                    },
+                    "unit": "short"
+                },
+                "overrides": []
+            },
+            "targets": [
+                {
+                    "datasource": {
+                        "type": "prometheus",
+                        "uid": "bg5knbvyu2lmob"
+                    },
+                    "expr": "sum by (event, result) (shopping_hitl_events_total)",
+                    "instant": false,
+                    "legendFormat": "{{event}} {{result}} {{tool}}",
+                    "range": true,
+                    "refId": "A"
+                }
+            ]
+        },
+        {
+            "id": 13,
+            "type": "timeseries",
+            "title": "账本事件（累计）",
+            "datasource": {
+                "type": "prometheus",
+                "uid": "bg5knbvyu2lmob"
+            },
+            "gridPos": {
+                "h": 8,
+                "w": 6,
+                "x": 12,
+                "y": 20
+            },
+            "options": {
+                "legend": {
+                    "calcs": [],
+                    "displayMode": "list",
+                    "placement": "bottom",
+                    "showLegend": true
+                },
+                "tooltip": {
+                    "mode": "multi",
+                    "sort": "desc"
+                }
+            },
+            "fieldConfig": {
+                "defaults": {
+                    "custom": {
+                        "fillOpacity": 10,
+                        "lineWidth": 1,
+                        "showPoints": "never"
+                    },
+                    "unit": "short"
+                },
+                "overrides": []
+            },
+            "targets": [
+                {
+                    "datasource": {
+                        "type": "prometheus",
+                        "uid": "bg5knbvyu2lmob"
+                    },
+                    "expr": "sum by (event) (shopping_ledger_events_total)",
+                    "instant": false,
+                    "legendFormat": "{{event}}",
+                    "range": true,
+                    "refId": "A"
+                }
+            ]
+        },
+        {
+            "id": 14,
+            "type": "timeseries",
+            "title": "记忆事件（按类型，累计）",
+            "datasource": {
+                "type": "prometheus",
+                "uid": "bg5knbvyu2lmob"
+            },
+            "gridPos": {
+                "h": 8,
+                "w": 6,
+                "x": 18,
+                "y": 20
+            },
+            "options": {
+                "legend": {
+                    "calcs": [],
+                    "displayMode": "list",
+                    "placement": "bottom",
+                    "showLegend": true
+                },
+                "tooltip": {
+                    "mode": "multi",
+                    "sort": "desc"
+                }
+            },
+            "fieldConfig": {
+                "defaults": {
+                    "custom": {
+                        "fillOpacity": 10,
+                        "lineWidth": 1,
+                        "showPoints": "never"
+                    },
+                    "unit": "short"
+                },
+                "overrides": []
+            },
+            "targets": [
+                {
+                    "datasource": {
+                        "type": "prometheus",
+                        "uid": "bg5knbvyu2lmob"
+                    },
+                    "expr": "sum by (event, type) (shopping_memory_events_total)",
+                    "instant": false,
+                    "legendFormat": "{{event}} · {{type}}",
+                    "range": true,
+                    "refId": "A"
+                }
+            ]
+        },
+        {
+            "id": 15,
+            "type": "timeseries",
+            "title": "工具调用错误率（累计）",
+            "description": "分子用 or vector(0) 兜底（无 error 序列时显示 0 而非 No data），分母 clamp_min 避免 0/0。按累计计数计算。",
+            "datasource": {
+                "type": "prometheus",
+                "uid": "bg5knbvyu2lmob"
+            },
+            "gridPos": {
+                "h": 8,
+                "w": 8,
+                "x": 0,
+                "y": 28
+            },
+            "options": {
+                "legend": {
+                    "calcs": [],
+                    "displayMode": "list",
+                    "placement": "bottom",
+                    "showLegend": true
+                },
+                "tooltip": {
+                    "mode": "multi",
+                    "sort": "desc"
+                }
+            },
+            "fieldConfig": {
+                "defaults": {
+                    "custom": {
+                        "fillOpacity": 10,
+                        "lineWidth": 1,
+                        "showPoints": "never"
+                    },
+                    "unit": "percentunit",
+                    "max": 1,
+                    "min": 0,
+                    "thresholds": {
+                        "mode": "absolute",
+                        "steps": [
+                            {
+                                "color": "green",
+                                "value": null
+                            },
+                            {
+                                "color": "red",
+                                "value": 0.05
+                            }
+                        ]
+                    }
+                },
+                "overrides": []
+            },
+            "targets": [
+                {
+                    "datasource": {
+                        "type": "prometheus",
+                        "uid": "bg5knbvyu2lmob"
+                    },
+                    "expr": "(sum(shopping_tool_duration_seconds_count{outcome=\"error\"}) or vector(0)) / clamp_min(sum(shopping_tool_duration_seconds_count), 1e-9)",
+                    "instant": false,
+                    "legendFormat": "error 占比",
+                    "range": true,
+                    "refId": "A"
+                }
+            ]
+        },
+        {
+            "id": 16,
+            "type": "timeseries",
+            "title": "工具调用平均耗时（按工具，累计）",
+            "description": "与面板 9 的 P95 对照：平均值看整体水位，P95 看长尾。分母 > 0 过滤空窗口。",
+            "datasource": {
+                "type": "prometheus",
+                "uid": "bg5knbvyu2lmob"
+            },
+            "gridPos": {
+                "h": 8,
+                "w": 8,
+                "x": 8,
+                "y": 28
+            },
+            "options": {
+                "legend": {
+                    "calcs": [],
+                    "displayMode": "list",
+                    "placement": "bottom",
+                    "showLegend": true
+                },
+                "tooltip": {
+                    "mode": "multi",
+                    "sort": "desc"
+                }
+            },
+            "fieldConfig": {
+                "defaults": {
+                    "custom": {
+                        "fillOpacity": 10,
+                        "lineWidth": 1,
+                        "showPoints": "never"
+                    },
+                    "unit": "s"
+                },
+                "overrides": []
+            },
+            "targets": [
+                {
+                    "datasource": {
+                        "type": "prometheus",
+                        "uid": "bg5knbvyu2lmob"
+                    },
+                    "expr": "sum by (tool) (shopping_tool_duration_seconds_sum) / (sum by (tool) (shopping_tool_duration_seconds_count) > 0)",
+                    "instant": false,
+                    "legendFormat": "{{tool}}",
+                    "range": true,
+                    "refId": "A"
+                }
+            ]
+        },
+        {
+            "id": 17,
+            "type": "timeseries",
+            "title": "账本异常事件（累计）",
+            "description": "只保留幂等账本的异常分支（拦截与结果未知）；No data 即正常，出现即需对账。",
+            "datasource": {
+                "type": "prometheus",
+                "uid": "bg5knbvyu2lmob"
+            },
+            "gridPos": {
+                "h": 8,
+                "w": 8,
+                "x": 16,
+                "y": 28
+            },
+            "options": {
+                "legend": {
+                    "calcs": [],
+                    "displayMode": "list",
+                    "placement": "bottom",
+                    "showLegend": true
+                },
+                "tooltip": {
+                    "mode": "multi",
+                    "sort": "desc"
+                }
+            },
+            "fieldConfig": {
+                "defaults": {
+                    "custom": {
+                        "fillOpacity": 10,
+                        "lineWidth": 1,
+                        "showPoints": "never"
+                    },
+                    "unit": "short"
+                },
+                "overrides": []
+            },
+            "targets": [
+                {
+                    "datasource": {
+                        "type": "prometheus",
+                        "uid": "bg5knbvyu2lmob"
+                    },
+                    "expr": "sum by (tool, event) (shopping_ledger_events_total{event=~\"marked_unknown|blocked.*\"})",
+                    "instant": false,
+                    "legendFormat": "{{event}} · {{tool}}",
+                    "range": true,
+                    "refId": "A"
+                }
+            ]
+        }
+    ],
+    "refresh": "10s",
+    "schemaVersion": 42,
+    "tags": [
+        "shopping-agent"
+    ],
+    "templating": {
+        "list": []
+    },
+    "time": {
+        "from": "now-1h",
+        "to": "now"
+    },
+    "timepicker": {},
+    "timezone": "",
+    "title": "Shopping Agent · 业务总览",
+    "uid": "shopping-agent-business",
+    "version": 1,
+    "fiscalYearStartMonth": 0,
+    "liveNow": false,
+    "preload": false
+}

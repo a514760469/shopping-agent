@@ -9,6 +9,7 @@ import ai.lifo.spai.shopping.memory.UserProfileHook;
 import ai.lifo.spai.shopping.store.LedgerStore;
 import ai.lifo.spai.shopping.tool.LoginTool;
 import ai.lifo.spai.shopping.tool.ProductRagSearchTool;
+import ai.lifo.spai.shopping.tool.SessionEvidenceTool;
 import com.alibaba.cloud.ai.graph.CompileConfig;
 import com.alibaba.cloud.ai.graph.CompiledGraph;
 import com.alibaba.cloud.ai.graph.KeyStrategyFactory;
@@ -18,7 +19,6 @@ import com.alibaba.cloud.ai.graph.agent.ReactAgent;
 import com.alibaba.cloud.ai.graph.agent.hook.Hook;
 import com.alibaba.cloud.ai.graph.agent.hook.hip.HumanInTheLoopHook;
 import com.alibaba.cloud.ai.graph.agent.hook.modelcalllimit.ModelCallLimitHook;
-import com.alibaba.cloud.ai.graph.agent.hook.toolcalllimit.ToolCallLimitHook;
 import com.alibaba.cloud.ai.graph.checkpoint.config.SaverConfig;
 import com.alibaba.cloud.ai.graph.checkpoint.savers.mysql.MysqlSaver;
 import com.alibaba.cloud.ai.graph.exception.GraphStateException;
@@ -26,20 +26,22 @@ import com.alibaba.cloud.ai.graph.state.strategy.AppendStrategy;
 import com.alibaba.cloud.ai.graph.state.strategy.ReplaceStrategy;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.observation.ObservationRegistry;
 import lombok.RequiredArgsConstructor;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.ToolCallbackProvider;
 import org.springframework.ai.tool.method.MethodToolCallbackProvider;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.beans.factory.annotation.Qualifier;
 
 import javax.sql.DataSource;
 import java.util.*;
 import java.util.stream.Collectors;
 
+import static ai.lifo.spai.shopping.config.ToolNames.*;
 import static com.alibaba.cloud.ai.graph.StateGraph.END;
 import static com.alibaba.cloud.ai.graph.StateGraph.START;
 import static com.alibaba.cloud.ai.graph.action.AsyncEdgeAction.edge_async;
@@ -65,20 +67,20 @@ public class AgentConfiguration {
 
 
     private static final Set<String> GUIDE_TOOLS = Set.of(
-            "searchProducts", "filterProducts", "getFilters", "getSortOptions",
-            "getProductDetails", "getProductReviews", "getDeliveryTime",
-            "getWishlist", "addToWishlist", "productRagSearch");
+            SEARCH_PRODUCTS, FILTER_PRODUCTS, GET_FILTERS, GET_SORT_OPTIONS,
+            GET_PRODUCT_DETAILS, GET_PRODUCT_REVIEWS, GET_DELIVERY_TIME,
+            GET_WISHLIST, ADD_TO_WISHLIST, PRODUCT_RAG_SEARCH);
 
     private static final Set<String> TRADE_TOOLS = Set.of(
-            "searchProducts", "getProductDetails", // 交易域补搜索功能
-            "addToCart", "getCart", "checkout", "getAddresses", "selectAddress",
-            "initiatePayment", "getPaymentStatus");
+            SEARCH_PRODUCTS, GET_PRODUCT_DETAILS, // 交易域补搜索功能
+            ADD_TO_CART, GET_CART, CHECKOUT, GET_ADDRESSES, SELECT_ADDRESS,
+            INITIATE_PAYMENT, GET_PAYMENT_STATUS);
 
     private static final Set<String> AFTER_SALE_TOOLS = Set.of(
-            "getOrders", "getOrderDetails", "cancelOrder", "returnOrderItem",
-            "getShipments", "sendDeliveryOtp",
-            "submitProductReview", "submitShipmentReview",
-            "getTickets", "getTicketDetails", "createTicket", "addTicketComment");
+            GET_ORDERS, GET_ORDER_DETAILS, CANCEL_ORDER, RETURN_ORDER_ITEM,
+            GET_SHIPMENTS, SUBMIT_PRODUCT_REVIEW, SUBMIT_SHIPMENT_REVIEW,
+            GET_TICKETS, GET_TICKET_DETAILS, CREATE_TICKET, ADD_TICKET_COMMENT,
+            GET_SHIPMENT_STATUS, CONFIRM_DELIVERY);
 
     private static final String GUIDE_PROMPT = """
             你是电商平台的导购助手，负责商品发现与推荐。
@@ -87,10 +89,14 @@ public class AgentConfiguration {
             - 需求模糊时先追问预算、用途、偏好，再检索。
             - 用户表达购买意愿时，说明将转入下单流程，并给出所选商品的 productId。
             - 用户报出手机号后直接调用 loginByPhoneNumber 完成登录；其余工具的凭证由系统自动携带，不要向用户索要 sessionId，也不要在回复中复述任何凭证。
-            - 用户描述需求（尤其是场景化/模糊/送礼类）时，直接调用 productRagSearch 做语义检索，不要用自身知识回答商品推荐；仅当 productRagSearch 返回 error 时才降级 searchProducts。
+            - 用户描述需求（尤其是场景化/模糊/送礼类）时，直接调用 productRagSearch 做语义检索，不要用自身知识回答商品推荐；仅当 productRagSearch 返回 error 时才降级 %s。
             - 用户需求可能与此前交流过的偏好相关（如送过礼的长辈、常买类目、预算习惯）时，可调用 recallUserMemory 查询长期记忆；返回空则按正常流程继续，不要向用户提及"记忆"机制。
-            """;
+            """.formatted(SEARCH_PRODUCTS);
 
+
+    /**
+     * 交易助手提示语，包含下单链路与支付确认
+     */
     private static final String TRADE_PROMPT = """
             你是电商平台的交易助手，负责购物车、结算、地址与支付。
             - 下单链路：addToCart → checkout → getAddresses/selectAddress → initiatePayment → getPaymentStatus。
@@ -99,18 +105,33 @@ public class AgentConfiguration {
               因此链路走到支付步骤时直接调用 initiatePayment，不要在文本里征求同意，也不要因为等待同意而跳过调用。
             - 每一步失败时向用户说明原因和可选的下一步，不要静默重试。
             - 用户报出手机号后直接调用 loginByPhoneNumber 完成登录；其余工具的凭证由系统自动携带，不要向用户索要 sessionId，也不要在回复中复述任何凭证。
-            - 用户只报商品名没有 productId 时，先用 searchProducts 检索确认；多个候选列出来让用户选，不要猜测 productId。
-            """;
+            - 用户只报商品名没有 productId 时，优先用 %s 语义检索确认（返回 productId 即可直接下单）；
+              仅当 %s 返回 error/empty 时降级 %s 关键词搜索；两者都未命中时向用户确认商品名称，不要断言商品不存在。多个候选列出来让用户选，不要猜测 productId。
+            """.formatted(PRODUCT_RAG_SEARCH, PRODUCT_RAG_SEARCH, SEARCH_PRODUCTS);
 
+    /**
+     * 售后助手提示语，包含订单、物流、退换货、评价与客服工单
+     */
     private static final String AFTER_SALE_PROMPT = """
             你是电商平台的售后助手，负责订单、物流、退换货、评价与客服工单。
             - 查询类操作直接执行；cancelOrder、returnOrderItem 先用 getOrderDetails 核实状态允许后直接调用，
               系统会自动暂停并向用户弹出审批请求，批准后才真正执行，不要在文本里征求同意。
-            - 物流问题可查 getShipments，收货场景用 sendDeliveryOtp。
+            - 物流问题可查 getShipments，查询物流状态 %s，用户确认收货 %s
             - 无法解决的问题创建客服工单，并告知工单号。
             - 用户报出手机号后直接调用 loginByPhoneNumber 完成登录；其余工具的凭证由系统自动携带，不要向用户索要 sessionId，也不要在回复中复述任何凭证。
-            """;
+            """.formatted(GET_SHIPMENT_STATUS, CONFIRM_DELIVERY);
 
+    /**
+     * 三个领域助手共享的协作声明。父图只回流子 Agent 最终文本、工具证据留在各自子图 checkpoint，
+     * 缺少此声明时，子 Agent 会依据自己可见的工具清单把其他助手的真实回复反推为"编造"。
+     */
+    private static final String SHARED_CONTEXT_RULES = """
+            本平台是多助手协作系统：导购助手负责商品发现与推荐，交易助手负责下单与支付，售后助手负责订单、物流、退换货与退款。
+            每个助手只挂载自己领域的工具；对话历史中其他助手的回复，是其调用领域工具后产生的真实结果，你看不到那些工具和调用记录。
+            - 不得声称历史回复是你自己"编造"的，不得建议用户撤销其他助手已完成的操作；操作结果以工具返回为准，不以你的工具清单为准。
+            - 当你的查询结果与历史内容冲突（如此前推荐过的商品现在搜不到）：如实向用户呈现两边的检索结果，由用户决定，不要单方面断言历史是假的。
+            - 需要核实历史中其他助手做过什么、或你的结果与历史冲突时，先调用 sessionEvidence 查看本会话的工具证据，以它为准。
+            """;
 
     private final DataSource dataSource;
 
@@ -127,6 +148,10 @@ public class AgentConfiguration {
     private final ObjectMapper objectMapper;
 
     private final MeterRegistry meterRegistry;
+
+    private final ObservationRegistry observationRegistry;
+
+    private final SessionEvidenceTool sessionEvidenceTool;
 
     /**
      * 父图与子 Agent 共享的 checkpoint saver（同一实例是子图线程命名与恢复的前提）
@@ -156,7 +181,7 @@ public class AgentConfiguration {
         List<ToolCallback> tools = Arrays.stream(toolCallbackProvider.getToolCallbacks())
                 .filter(cb -> GUIDE_TOOLS.contains(cb.getToolDefinition().name()))
                 .map(cb -> (ToolCallback) new CredentialInjectingToolCallback(cb, credentialStore, objectMapper))
-                .map(cb -> (ToolCallback) new IdempotentToolCallback(cb, ledgerStore, objectMapper, meterRegistry))
+                .map(cb -> (ToolCallback) new IdempotentToolCallback(cb, ledgerStore, objectMapper, meterRegistry, observationRegistry))
                 .collect(Collectors.toCollection(ArrayList::new));
         ToolCallback loginCallback = MethodToolCallbackProvider.builder()
                 .toolObjects(loginTool).build().getToolCallbacks()[0];
@@ -165,6 +190,10 @@ public class AgentConfiguration {
                 .toolObjects(productRagSearchTool).build().getToolCallbacks()[0];
         ToolCallback memoryCallback = MethodToolCallbackProvider.builder()
                 .toolObjects(memoryRecallTool).build().getToolCallbacks()[0];
+        tools.add(MethodToolCallbackProvider.builder()
+                .toolObjects(sessionEvidenceTool).build().getToolCallbacks()[0]);
+
+
         tools.add(loginCallback);
         tools.add(ragCallback);
         tools.add(memoryCallback);
@@ -179,6 +208,15 @@ public class AgentConfiguration {
                 .build();
     }
 
+
+    @Bean
+    public HumanInTheLoopHook afterSaleHitlHook() {
+        return HumanInTheLoopHook.builder()
+                .approvalOn("cancelOrder", "取消订单，不可逆")
+                .approvalOn("returnOrderItem", "发起退货，将触发退款流程")
+                .build();
+    }
+
     /**
      * 交易助手 agent，负责购物车、结算、地址与支付
      */
@@ -188,33 +226,26 @@ public class AgentConfiguration {
                                  LedgerStore ledgerStore,
                                  MysqlSaver mysqlSaver,
                                  @Qualifier("tradeHitlHook") HumanInTheLoopHook tradeHitlHook) {
-        ToolCallLimitHook callLimitHook = ToolCallLimitHook.builder()
-                .toolName("initiatePayment")
-                .runLimit(2)
-                .exitBehavior(ToolCallLimitHook.ExitBehavior.END)
-                .build();
 
         List<ToolCallback> tools = Arrays.stream(toolCallbackProvider.getToolCallbacks())
                 .filter(cb -> TRADE_TOOLS.contains(cb.getToolDefinition().name()))
                 .map(cb -> (ToolCallback) new CredentialInjectingToolCallback(cb, credentialStore, objectMapper))
-                .map(cb -> (ToolCallback) new IdempotentToolCallback(cb, ledgerStore, objectMapper, meterRegistry))
+                .map(cb -> (ToolCallback) new IdempotentToolCallback(cb, ledgerStore, objectMapper, meterRegistry, observationRegistry))
                 .collect(Collectors.toCollection(ArrayList::new));
+
         ToolCallback loginCallback = MethodToolCallbackProvider.builder()
                 .toolObjects(loginTool).build().getToolCallbacks()[0];
+        ToolCallback ragCallback = MethodToolCallbackProvider.builder()
+                .toolObjects(productRagSearchTool).build().getToolCallbacks()[0];
+        tools.add(MethodToolCallbackProvider.builder()
+                .toolObjects(sessionEvidenceTool).build().getToolCallbacks()[0]);
+
         tools.add(loginCallback);
+        tools.add(ragCallback);
 
-
-        return domainAgent("trade-agent", TRADE_PROMPT, chatModel, tools, mysqlSaver,
-                tradeHitlHook);
+        return domainAgent("trade-agent", TRADE_PROMPT, chatModel, tools, mysqlSaver, tradeHitlHook);
     }
 
-    @Bean
-    public HumanInTheLoopHook afterSaleHitlHook() {
-        return HumanInTheLoopHook.builder()
-                .approvalOn("cancelOrder", "取消订单，不可逆")
-                .approvalOn("returnOrderItem", "发起退货，将触发退款流程")
-                .build();
-    }
 
     /**
      * 售后助手 agent，负责订单、物流、退换货、评价与客服工单
@@ -228,14 +259,17 @@ public class AgentConfiguration {
         List<ToolCallback> tools = Arrays.stream(toolCallbackProvider.getToolCallbacks())
                 .filter(cb -> AFTER_SALE_TOOLS.contains(cb.getToolDefinition().name()))
                 .map(cb -> (ToolCallback) new CredentialInjectingToolCallback(cb, credentialStore, objectMapper))
-                .map(cb -> (ToolCallback) new IdempotentToolCallback(cb, ledgerStore, objectMapper, meterRegistry))
+                .map(cb -> (ToolCallback) new IdempotentToolCallback(cb, ledgerStore, objectMapper, meterRegistry, observationRegistry))
                 .collect(Collectors.toCollection(ArrayList::new));
+
         ToolCallback loginCallback = MethodToolCallbackProvider.builder()
                 .toolObjects(loginTool).build().getToolCallbacks()[0];
+        tools.add(MethodToolCallbackProvider.builder()
+                .toolObjects(sessionEvidenceTool).build().getToolCallbacks()[0]);
+
         tools.add(loginCallback);
 
-        return domainAgent("after-sale-agent", AFTER_SALE_PROMPT, chatModel, tools, mysqlSaver,
-                afterSaleHitlHook);
+        return domainAgent("after-sale-agent", AFTER_SALE_PROMPT, chatModel, tools, mysqlSaver, afterSaleHitlHook);
     }
 
 
@@ -295,7 +329,7 @@ public class AgentConfiguration {
         Builder builder = ReactAgent.builder()
                 .name(name)
                 .model(chatModel)
-                .systemPrompt(systemPrompt)
+                .systemPrompt(systemPrompt + SHARED_CONTEXT_RULES)
                 .tools(tools)
                 .hooks(hookList)
                 .saver(saver)

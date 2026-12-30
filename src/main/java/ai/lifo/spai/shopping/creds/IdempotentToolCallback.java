@@ -8,7 +8,11 @@ import com.alibaba.cloud.ai.graph.agent.tools.ToolContextConstants;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import io.micrometer.common.KeyValues;
 import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.observation.Observation;
+import io.micrometer.observation.ObservationConvention;
+import io.micrometer.observation.ObservationRegistry;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.ToolCallback;
@@ -25,8 +29,8 @@ import java.security.MessageDigest;
 import java.util.HexFormat;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.TimeUnit;
 
+import static ai.lifo.spai.shopping.config.ToolNames.*;
 import static ai.lifo.spai.shopping.creds.CredentialStore.rootThreadId;
 
 /**
@@ -41,7 +45,13 @@ public class IdempotentToolCallback implements StateAwareToolCallback {
 
     /** 需要幂等保护的写工具（双扣款/双下单风险项），作为 HITL 审批之外的兜底。 */
     private static final Set<String> WRITE_TOOLS = Set.of(
-            "addToCart", "checkout", "initiatePayment", "cancelOrder", "returnOrderItem");
+            ADD_TO_CART,
+            CHECKOUT,
+            INITIATE_PAYMENT,
+            CANCEL_ORDER,
+            RETURN_ORDER_ITEM,
+            CONFIRM_DELIVERY
+    );
 
 
     /** UNKNOWN 且重发额度已用尽时的拦截文案（首次超时不透传此文案，而是异常直返模型） */
@@ -53,14 +63,16 @@ public class IdempotentToolCallback implements StateAwareToolCallback {
     private final LedgerStore ledger;
     private final ObjectMapper objectMapper;
     private final MeterRegistry meterRegistry;
+    private final ObservationRegistry observationRegistry;
     private final boolean isWrite;
 
     public IdempotentToolCallback(ToolCallback delegate, LedgerStore ledger, ObjectMapper objectMapper,
-                                  MeterRegistry meterRegistry) {
+                                  MeterRegistry meterRegistry, ObservationRegistry observationRegistry) {
         this.delegate = delegate;
         this.ledger = ledger;
         this.objectMapper = objectMapper;
         this.meterRegistry = meterRegistry;
+        this.observationRegistry = observationRegistry;
         this.isWrite = WRITE_TOOLS.contains(delegate.getToolDefinition().name());
     }
 
@@ -82,17 +94,18 @@ public class IdempotentToolCallback implements StateAwareToolCallback {
     @Override
     public String call(String toolInput, ToolContext toolContext) {
         // 耗时以真实执行为准；账本拦截/回放路径不触网，单独用 ledger.events 计数
-        String tool = getToolDefinition().name();
-        long start = System.nanoTime();
-        String outcome = "error";
+        Observation observation = Observation.createNotStarted(ToolObservationConvention.INSTANCE,
+                () -> new ToolObservationContext(getToolDefinition().name()), observationRegistry);
+        observation.start();
         try {
-            String result = doCall(toolInput, toolContext);
-            outcome = "success";
-            return result;
+            return doCall(toolInput, toolContext);
+        }
+        catch (Throwable e) {
+            observation.error(e);
+            throw e;
         }
         finally {
-            meterRegistry.timer("shopping.tool.duration", "tool", tool, "outcome", outcome)
-                    .record(System.nanoTime() - start, TimeUnit.NANOSECONDS);
+            observation.stop();
         }
     }
 
@@ -230,5 +243,42 @@ public class IdempotentToolCallback implements StateAwareToolCallback {
 
     @JsonIgnoreProperties(ignoreUnknown = true)
     private record StatusProbe(String status) { }
+
+    static final class ToolObservationContext extends Observation.Context {
+        private final String tool;
+
+        ToolObservationContext(String tool) {
+            this.tool = tool;
+        }
+    }
+
+    /** 指标名与标签沿用原手埋：shopping.tool.duration{tool,outcome}；handler 额外补 error 标签 */
+    static final class ToolObservationConvention implements ObservationConvention<ToolObservationContext> {
+
+        static final ToolObservationConvention INSTANCE = new ToolObservationConvention();
+
+        @Override
+        public String getName() {
+            return "shopping.tool.duration";
+        }
+
+        @Override
+        public String getContextualName(ToolObservationContext context) {
+            return "tool " + context.tool;
+        }
+
+        // SimpleObservation.stop 会先重放本方法再建 Timer，故 outcome 只能由 context 状态推导，
+        // 事后 lowCardinalityKeyValue 覆盖会被这里的返回值盖掉
+        @Override
+        public KeyValues getLowCardinalityKeyValues(ToolObservationContext context) {
+            return KeyValues.of("tool", context.tool,
+                    "outcome", context.getError() == null ? "success" : "error");
+        }
+
+        @Override
+        public boolean supportsContext(Observation.Context context) {
+            return context instanceof ToolObservationContext;
+        }
+    }
 
 }
